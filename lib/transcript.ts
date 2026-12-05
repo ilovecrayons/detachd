@@ -1,26 +1,48 @@
+import type { ImportedMessage } from "./conversation";
+import { estimateImportedTimes, transcriptTimestampParser } from "./transcript-time";
+
 export const MAX_TRANSCRIPT_LENGTH = 200_000;
 export const MAX_SPEAKER_LENGTH = 80;
 
-export function readTranscriptMessages(text: string) {
-  const messages: { speaker: string; text: string }[] = [];
+type TranscriptMessage = Omit<ImportedMessage, "author"> & { speaker: string };
+
+export function readTranscriptMessages(text: string, timeZone?: string, reference = Date.now()) {
+  const messages: TranscriptMessage[] = [];
+  const parseTime = transcriptTimestampParser(reference, timeZone);
   let current: (typeof messages)[number] | undefined;
+  let heading: ReturnType<typeof parseTime>;
+  let previousTime: string | undefined;
 
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.replace(/^[\u200e\u200f\ufeff]+/, "");
-    const withoutTimestamp = line
-      .replace(/^\[[^\]]*\d[^\]]*\]\s*/, "")
-      .replace(/^\d[\d/.-]+,?\s+\d.*?\s+-\s+/, "");
+    const bracket = /^\[([^\]]*\d[^\]]*)\]\s*/.exec(line);
+    const dashed = !bracket ? /^(.{1,65}?)\s+[-–]\s+/.exec(line) : null;
+    const embedded = bracket ?? dashed;
+    const time = embedded && parseTime(embedded[1], previousTime);
+    const oldExport = dashed && /^\d[\d/.-]+,?\s+\d/.test(dashed[1]);
+    const withoutTimestamp = embedded && (bracket || time || oldExport) ? line.slice(embedded[0].length) : line;
     const match = withoutTimestamp.match(/^([^:\n]{1,80}):[ \t]+(\S.*)$/);
     if (match) {
       const [, label, message] = match;
       const name = label.trim();
       if (name) {
-        current = { speaker: name, text: message };
+        const stamp = time || heading;
+        current = { speaker: name, text: message, ...stamp };
+        heading = undefined;
+        if (stamp) previousTime = stamp.time;
         messages.push(current);
         continue;
       }
     }
 
+    if (!match && line.length <= 80) {
+      const stamp = time || parseTime(line, previousTime);
+      if (stamp && (!time || !withoutTimestamp.trim())) {
+        heading = stamp;
+        previousTime = stamp.time;
+        continue;
+      }
+    }
     if (current && line.trim()) {
       current.text += "\n" + line.trim();
     }
@@ -40,12 +62,26 @@ export function parseTranscript(text: string) {
 }
 
 export function importedMessages(
-  messages: ReturnType<typeof readTranscriptMessages>, selectedSpeaker: string,
+  messages: TranscriptMessage[], selectedSpeaker: string, reference: number, timeZone?: string,
 ): ImportedMessage[] {
-  return messages.map(({ speaker, text }) => ({
+  return estimateImportedTimes(messages.map(({ speaker, ...message }) => ({
     author: speaker === selectedSpeaker ? "assistant" : "user",
-    text,
-  }));
+    ...message,
+  })), reference, timeZone);
+}
+
+export function transcriptSpeakerStyle(history: ImportedMessage[]) {
+  const messages: string[] = [];
+  const runs: number[] = [];
+  history.forEach(({ author, text, time }, index) => {
+    if (author !== "assistant") return;
+    messages.push(text);
+    const previous = history[index - 1];
+    const longPause = time && previous?.time && Math.abs(Date.parse(time) - Date.parse(previous.time)) >= 30 * 60_000;
+    if (previous?.author === author && !longPause) runs[runs.length - 1]++;
+    else runs.push(1);
+  });
+  return { messages, runs };
 }
 
 export function summarizeMessageHabits(messages: string[], runs: number[] = []) {
@@ -59,6 +95,8 @@ export function summarizeMessageHabits(messages: string[], runs: number[] = []) 
     lowercaseOpeningPercent: percentage((message) => /^\p{Ll}/u.test(message.trim())),
     endsWithPeriodPercent: percentage((message) => /\.$/.test(message.trim())),
     questionPercent: percentage((message) => /\?/.test(message)),
+    emojiPercent: percentage((message) => /\p{Extended_Pictographic}/u.test(message)),
+    exclamationPercent: percentage((message) => /!/.test(message)),
     ...(runs.length ? {
       runCount: runs.length,
       multiBubbleRunPercent: Math.round(runs.filter((count) => count > 1).length * 100 / runs.length),
@@ -91,4 +129,3 @@ export function genericTextExamples(messages: string[]) {
   if (examples.length <= 8) return examples;
   return Array.from({ length: 8 }, (_, index) => examples[Math.round(index * (examples.length - 1) / 7)]);
 }
-import type { ImportedMessage } from "./conversation";

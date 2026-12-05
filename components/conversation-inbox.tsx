@@ -5,11 +5,9 @@ import { useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import { replyKey } from "../lib/conversation";
 import type { Conversation, ImportedMessage } from "../lib/conversation";
+import { formatMessageTime, messageDayLabel } from "../lib/message-date";
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const clockFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-
-type MessagePreview = ImportedMessage & { key: string; time?: string };
+type MessagePreview = ImportedMessage & { key: string };
 
 function messagePreviews(session: Conversation): MessagePreview[] {
   const messages = (session.importedMessages ?? []).map((message, index) => ({
@@ -34,12 +32,12 @@ function messagePreviews(session: Conversation): MessagePreview[] {
   return [...messages, ...liveMessages];
 }
 
-function PreviewTime({ value }: { value?: string }) {
+function PreviewTime({ value, estimated }: { value?: string; estimated?: boolean }) {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return <time className="inbox-time" dateTime={value}>
-    {date.toDateString() === new Date().toDateString() ? clockFormat.format(date) : dateFormat.format(date)}
+  return <time className="inbox-time" dateTime={value} title={estimated ? "Estimated date and time" : undefined}>
+    {date.toDateString() === new Date().toDateString() ? formatMessageTime(date) : messageDayLabel(date)}
   </time>;
 }
 
@@ -98,7 +96,7 @@ export function ConversationInbox({ session, initials, query, onQuery, onOpen, a
             <span className="inbox-details">
               <span className="inbox-row-meta">
                 <strong>{session.name}</strong>
-                <PreviewTime value={last?.time} />
+                <PreviewTime value={last?.time} estimated={last?.estimatedTime} />
               </span>
               {last && <span id="inbox-last-message" className="inbox-preview">{last.author === "user" ? "You: " : ""}{last.text}</span>}
             </span>
@@ -114,7 +112,7 @@ export function ConversationInbox({ session, initials, query, onQuery, onOpen, a
                   <span className="inbox-details">
                     <span className="inbox-row-meta">
                       <strong>{message.author === "user" ? "You" : session.name}</strong>
-                      <PreviewTime value={message.time} />
+                      <PreviewTime value={message.time} estimated={message.estimatedTime} />
                     </span>
                     <span className="inbox-preview"><SearchExcerpt text={message.text} index={message.index} length={message.length} /></span>
                   </span>

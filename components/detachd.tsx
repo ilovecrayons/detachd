@@ -1,20 +1,18 @@
 "use client";
 
 import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronRight, CircleHelp, Ellipsis, FileText, FileUp, Image as PhotoIcon, Mic, Moon, Paperclip, Plus, Sun, Video, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ChangeEvent, FormEvent } from "react";
 import { findQuote, MAX_MESSAGE_LENGTH, MAX_PHOTO_LENGTH, replyKey } from "../lib/conversation";
 import type { Conversation, ReplyTarget, Turn } from "../lib/conversation";
 import { completeDemoTurn, demoConversation } from "../lib/demo";
+import { formatMessageTime, messageDayLabel, showMessageDivider } from "../lib/message-date";
 import { burstPause, pauseBeforeNextBubble, readingPause, typingPause, waitForReply } from "../lib/reply-pacing";
 import { MAX_TRANSCRIPT_LENGTH, parseTranscript } from "../lib/transcript";
 import { ChatBubble, ChatInput, ChatMessageList } from "./chat-primitives";
 import { ConversationInbox } from "./conversation-inbox";
 import { useDictation } from "./use-dictation";
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const clockFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
 function encodePhoto(source: CanvasImageSource, width: number, height: number) {
   const scale = Math.min(1, 1024 / Math.max(width, height));
@@ -30,16 +28,11 @@ function encodePhoto(source: CanvasImageSource, width: number, height: number) {
   return data;
 }
 
-function messageDate(timestamp?: string) {
-  return timestamp ? dateFormat.format(new Date(timestamp)) : "";
-}
-
-function DayDivider({ timestamp }: { timestamp: string }) {
+function DayDivider({ timestamp, estimated }: { timestamp: string; estimated?: boolean }) {
   const date = new Date(timestamp);
-  const day = dateFormat.format(date);
-  const label = day === dateFormat.format(new Date()) ? "Today" : day;
-
-  return <time className="date-divider" dateTime={timestamp}>{label} {clockFormat.format(date)}</time>;
+  const label = `${messageDayLabel(date)} ${formatMessageTime(date)}`;
+  return <time className="date-divider" dateTime={timestamp} title={estimated ? "Estimated date and time" : undefined}
+    aria-label={estimated ? `Estimated ${label}` : undefined}>{label}</time>;
 }
 
 async function requestSession(path: string, method: string, body?: object, signal?: AbortSignal) {
@@ -177,7 +170,8 @@ function ImportView({ contact, onImport }: { contact?: string; onImport: (sessio
     setBusy(true);
     setError("");
     try {
-      const imported = await requestSession("/api/session", contact ? "PUT" : "POST", { transcript, speaker: selected });
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const imported = await requestSession("/api/session", contact ? "PUT" : "POST", { transcript, speaker: selected, timeZone });
       if (imported) onImport(imported);
     } catch (error) {
       setError(errorText(error));
@@ -950,25 +944,29 @@ function ConversationView({
           {imported.length > 0 && (
             <section className="imported-history" aria-label="Imported messages">
               {imported.map((entry, index) => (
-                <ChatBubble key={index} variant={entry.author === "user" ? "sent" : "received"}
-                  tail={entry.author !== imported[index + 1]?.author} {...messageAnchor(`imported-${index}`)}>
-                  <span className="sr-only">{entry.author === "user" ? "You" : session.name}: </span>{entry.text}
-                </ChatBubble>
+                <Fragment key={index}>
+                  {entry.time && showMessageDivider(entry.time, imported[index - 1]?.time) && (
+                    <DayDivider timestamp={entry.time} estimated={entry.estimatedTime} />
+                  )}
+                  <ChatBubble variant={entry.author === "user" ? "sent" : "received"} time={entry.time} estimatedTime={entry.estimatedTime}
+                    tail={entry.author !== imported[index + 1]?.author || showMessageDivider(imported[index + 1]?.time, entry.time)}
+                    {...messageAnchor(`imported-${index}`)}>
+                    <span className="sr-only">{entry.author === "user" ? "You" : session.name}: </span>{entry.text}
+                  </ChatBubble>
+                </Fragment>
               ))}
             </section>
           )}
           {session.turns.map((turn, index) => {
             const previousTurn = session.turns[index - 1];
-            const previousDay = messageDate(previousTurn?.repliedAt ?? previousTurn?.sentAt);
-            const sentDay = messageDate(turn.sentAt);
-            const replyDay = messageDate(turn.repliedAt);
+            const previousTime = previousTurn?.repliedAt ?? previousTurn?.sentAt ?? imported.at(-1)?.time;
             const replies = Array.isArray(turn.reply) ? turn.reply : [turn.reply];
             const receivedPhoto = turn.replyPhoto;
             const quoteTarget = turn.quote?.target;
 
             return (
               <div className="chat-turn" key={turn.id}>
-                {turn.sentAt && sentDay !== previousDay && (
+                {turn.sentAt && showMessageDivider(turn.sentAt, previousTime) && (
                   <DayDivider timestamp={turn.sentAt} />
                 )}
                 {turn.quote && (
@@ -983,7 +981,7 @@ function ConversationView({
                 )}
                 {!turn.initiated && savedOutgoing(turn)}
                 {!pending && !queued.length && turn === lastOutgoingTurn && <p className="delivery-receipt">Delivered</p>}
-                {turn.repliedAt && replyDay !== (turn.initiated ? previousDay : sentDay) && <DayDivider timestamp={turn.repliedAt} />}
+                {turn.repliedAt && showMessageDivider(turn.repliedAt, turn.sentAt ?? previousTime) && <DayDivider timestamp={turn.repliedAt} />}
                 <div className="reply-burst">
                   {receivedPhoto && (
                     <ChatBubble variant="received" time={turn.repliedAt}  media tail={false}

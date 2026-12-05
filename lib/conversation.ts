@@ -11,7 +11,7 @@ export function isJpegPhoto(value: unknown): value is string {
 
 export type ReplyTarget = { turnId: string; bubble?: number | "photo"; sentIndex?: number };
 export type QuotedMessage = { text: string; author: "user" | "assistant"; target?: ReplyTarget };
-export type ImportedMessage = { author: "user" | "assistant"; text: string };
+export type ImportedMessage = { author: "user" | "assistant"; text: string; time?: string; estimatedTime?: true };
 
 export type Turn = {
   id: string;

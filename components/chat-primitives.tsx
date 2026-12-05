@@ -2,14 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ComponentProps, PointerEvent, ReactNode, WheelEvent } from "react";
-
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+import { formatMessageTime } from "../lib/message-date";
 
 // Adapted from shadcn-chat. See LICENSE.shadcn-chat.
 export function ChatBubble({
   variant,
   children,
   time,
+  estimatedTime,
   tail = true,
   media,
   messageId,
@@ -23,6 +23,7 @@ export function ChatBubble({
   variant: "sent" | "received";
   children: ReactNode;
   time?: string;
+  estimatedTime?: boolean;
   tail?: boolean;
   media?: boolean;
   messageId?: string;
@@ -34,6 +35,7 @@ export function ChatBubble({
   arriving?: boolean;
 }) {
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const clock = time && formatMessageTime(new Date(time));
 
   useLayoutEffect(() => {
     if (!arriving || variant !== "sent") return;
@@ -74,9 +76,10 @@ export function ChatBubble({
           {replyCount} {replyCount === 1 ? "Reply" : "Replies"}
         </button>
       )}
-      {time && (
-        <time className="message-time" dateTime={time}>
-          {timeFormat.format(new Date(time))}
+      {time && clock && (
+        <time className="message-time" dateTime={time} title={estimatedTime ? "Estimated time" : undefined}
+          aria-label={estimatedTime ? `Estimated ${clock}` : undefined}>
+          {clock}
         </time>
       )}
     </div>
