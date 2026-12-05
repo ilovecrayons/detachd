@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, unlinkSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,10 +10,12 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { canStartCheckIn, isJpegPhoto, MAX_MESSAGE_LENGTH } from "../lib/conversation.ts";
 import { burstPause, pauseBeforeNextBubble, readingPause, typingPause, waitForReply } from "../lib/reply-pacing.ts";
+import { imessageRpc, messageGuid, quotedMessageRow } from "./imessage-rpc.mjs";
 
 const run = promisify(execFile);
-const usage = "npm run imessage -- --to <demo recipient number or email> [--profile <imported name>] [--port <port>] [--check-in-seconds <seconds>] [--tapbacks] [--check]";
+const usage = "npm run imessage -- --to <demo recipient number or email> [--profile <imported name>] [--port <port>] [--check-in-seconds <seconds>] [--tapbacks | --native-actions] [--check]";
 const handle = (value) => String(value ?? "").trim().toLowerCase();
+const messageText = (value) => typeof value === "string" ? value.replaceAll("\ufffc", "").trim() : "";
 
 async function imsg(args, signal) {
   try {
@@ -46,7 +48,7 @@ function localSession(profile) {
   }
 }
 
-export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tapbacks = false, check = false }) {
+export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tapbacks = false, nativeActions = false, check = false }) {
   const recipient = handle(to);
   if (!/^(?:\+[1-9]\d{6,14}|[^\s@]+@[^\s@]+\.[^\s@]+)$/.test(recipient)) {
     throw new Error("Use --to with the demo recipient’s international phone number or iMessage email.");
@@ -90,6 +92,12 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
     throw new Error("Expected one direct iMessage chat for this recipient. Send one message manually from the demo account and verify the address.");
   }
   const chat = matches[0];
+  if (nativeActions) {
+    const status = await imessageRpc("status", {}, signal);
+    if (!status.bridge?.ready || !status.methods?.includes("send.rich") || !status.methods.includes("tapback")) {
+      throw new Error("--native-actions requires an active imsg bridge with inline replies and Tapbacks.");
+    }
+  }
   console.log(`Using profile ${JSON.stringify(session.name)} in the direct iMessage chat with ${recipient}.`);
   if (check) return;
 
@@ -129,13 +137,51 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
     }
   }
 
-  async function sendTapback(reaction, guid) {
-    if (!tapbacks || !guid || queue.length || (reaction !== "love" && reaction !== "like")) return;
+  async function findNativeQuote(guid) {
+    if (!guid) return;
+    function asQuote(entries) {
+      const original = entries.find((entry) => entry.chat_id === chat.id && messageGuid(entry.guid) === guid);
+      if (!original || original.unsent_at || original.is_reaction || typeof original.is_from_me !== "boolean") return;
+      const text = messageText(original.text) || (original.attachments?.length ? "[Attachment]" : "");
+      if (text) return { text: text.slice(0, MAX_MESSAGE_LENGTH), author: original.is_from_me ? "assistant" : "user" };
+    }
+
+    try {
+      // Use imsg to decode the specific row, including text stored in an attributed body.
+      const row = quotedMessageRow(chat.id, guid);
+      if (Number.isSafeInteger(row) && row > 0) {
+        const result = await imessageRpc("messages.after", {
+          chat_id: chat.id, since_rowid: row - 1, limit: 4, attachments: true,
+        }, signal);
+        const quote = asQuote(result.messages);
+        if (quote) return quote;
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+
+    try {
+      const history = await imsg(["history", "--chat-id", String(chat.id), "--limit", "150", "--json"], signal);
+      const quote = asQuote(history.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line)));
+      if (quote) return quote;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    console.warn("Quoted iMessage unavailable in this chat.");
+  }
+
+  async function sendNativeAction(method, params) {
+    const result = await imessageRpc(method, { chat_id: chat.id, ...params }, signal, 165_000);
+    if (result.ok !== true) throw new Error(`iMessage ${method} returned no confirmation. Check Messages before retrying.`);
+  }
+
+  async function sendShortcutTapback(reaction, guid) {
+    if (!guid || queue.length) return;
     try {
       const raw = await imsg(["history", "--chat-id", String(chat.id), "--limit", "1", "--json"], signal);
       if (!raw.trim() || queue.length) return;
       const latest = JSON.parse(raw.trim());
-      if (latest.guid !== guid || latest.is_from_me !== false) return;
+      if (messageGuid(latest.guid) !== guid || latest.is_from_me !== false) return;
       await imsg(["react", "--chat-id", String(chat.id), "--reaction", reaction], signal);
     } catch {
       if (!signal.aborted) console.warn("Tapback could not be confirmed. Check Messages and the terminal’s Accessibility permission.");
@@ -146,21 +192,27 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
     busy = true;
     try {
       const batch = [];
+      const quoteGuid = queue[0]?.quoteGuid;
       let length = 0;
-      while (!initiated && queue.length && batch.length < 5 && length + queue[0].text.length <= MAX_MESSAGE_LENGTH) {
+      while (!initiated && queue.length && batch.length < 5 && queue[0].quoteGuid === quoteGuid
+          && length + queue[0].text.length <= MAX_MESSAGE_LENGTH) {
         const message = queue.shift();
         batch.push(message);
         length += message.text.length + 1;
       }
       const messages = batch.map(({ text }) => text);
+      const nativeQuote = initiated ? undefined : await findNativeQuote(quoteGuid);
+      const latestGuid = batch.at(-1)?.guid;
+      const replyGuid = nativeActions ? latestGuid : undefined;
 
       const id = randomUUID();
       const sentAt = Date.now();
       session = await request("chat", initiated ? { id, initiated: true, afterTurns: session.turns.length }
-        : { id, message: messages[0], tapbacks, ...(messages.length > 1 && { messages }) });
+        : { id, message: messages[0], nativeQuote, tapbacks: tapbacks || nativeActions, ...(messages.length > 1 && { messages }) });
       const turn = session.turns.find((entry) => entry.id === id);
       if (!turn) throw new Error("Detachd did not return a reply for this exchange.");
-      await sendTapback(turn.replyReaction, batch.at(-1)?.guid);
+      const reaction = turn.replyReaction === "love" || turn.replyReaction === "like" ? turn.replyReaction : undefined;
+      if (reaction && tapbacks && !nativeActions) await sendShortcutTapback(reaction, latestGuid);
 
       const bubbles = Array.isArray(turn.reply) ? turn.reply : [turn.reply];
       const burst = turn.replyDelivery === "burst";
@@ -171,9 +223,10 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
         if (!isJpegPhoto(turn.replyPhoto)) throw new Error("Detachd returned an unusable image attachment.");
         const folder = await mkdtemp(join(tmpdir(), "detachd-photo-"));
         try {
-          const file = join(folder, "generated-image.jpg");
+          const file = join(await realpath(folder), "generated-image.jpg");
           await writeFile(file, Buffer.from(turn.replyPhoto.split(",")[1], "base64"), { mode: 0o600 });
-          await imsg([...target, "--file", file], signal);
+          if (replyGuid) await sendNativeAction("send.rich", { reply_to: replyGuid, file });
+          else await imsg([...target, "--file", file], signal);
         } finally {
           await rm(folder, { recursive: true, force: true });
         }
@@ -181,7 +234,16 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
       for (const [index, bubble] of bubbles.entries()) {
         await waitForReply(index === 0 ? (turn.replyPhoto ? burstPause() : Math.max(300, firstPause - elapsed))
           : burst ? burstPause() : pauseBeforeNextBubble() + typingPause(bubble), signal);
-        await imsg([...target, `--text=${bubble}`], signal);
+        if (replyGuid) await sendNativeAction("send.rich", { reply_to: replyGuid, text: bubble });
+        else await imsg([...target, `--text=${bubble}`], signal);
+      }
+      if (reaction && replyGuid) {
+        try {
+          await sendNativeAction("tapback", { message_guid: replyGuid, reaction });
+        } catch (error) {
+          if (error.disposition !== "not_started") throw error;
+          console.warn("The Messages bridge could not attach the Tapback.");
+        }
       }
       console.log(initiated ? `Sent a check-in (${bubbles.length} texts).` : `Sent ${bubbles.length} ${bubbles.length === 1 ? "text" : "texts"}.`);
       if (session.closed) {
@@ -206,13 +268,17 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
         const message = JSON.parse(line);
         if (message.chat_id !== chat.id || message.is_group !== false || message.is_from_me !== false
             || handle(message.sender) !== recipient || message.type || message.is_reaction || message.poll) return;
-        const body = typeof message.text === "string" ? message.text.replaceAll("\ufffc", "").trim() : "";
+        const body = messageText(message.text);
         if (!body) return;
         if (body.length > MAX_MESSAGE_LENGTH) {
           console.log("Skipped a text longer than 4,000 characters.");
           return;
         }
-        queue.push({ text: body, guid: message.guid });
+        queue.push({
+          text: body,
+          guid: messageGuid(message.guid),
+          quoteGuid: messageGuid(message.reply_to_guid) ?? messageGuid(message.thread_originator_guid),
+        });
         schedule();
       } catch (error) {
         shutdown(error);
@@ -243,13 +309,14 @@ async function main() {
   const { values } = parseArgs({
     options: {
       to: { type: "string" }, profile: { type: "string" }, port: { type: "string" },
-      "check-in-seconds": { type: "string" }, tapbacks: { type: "boolean" }, check: { type: "boolean" }, help: { type: "boolean" },
+      "check-in-seconds": { type: "string" }, tapbacks: { type: "boolean" }, "native-actions": { type: "boolean" },
+      check: { type: "boolean" }, help: { type: "boolean" },
     },
   });
   if (values.help) return console.log(usage);
   if (process.platform !== "darwin") throw new Error("The iMessage relay runs on a Mac with Messages signed in.");
   await relay({
-    to: values.to, profile: values.profile, tapbacks: values.tapbacks, check: values.check,
+    to: values.to, profile: values.profile, tapbacks: values.tapbacks, nativeActions: values["native-actions"], check: values.check,
     port: values.port === undefined ? undefined : Number(values.port),
     checkInSeconds: values["check-in-seconds"] === undefined ? undefined : Number(values["check-in-seconds"]),
   });

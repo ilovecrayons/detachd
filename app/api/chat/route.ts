@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canStartCheckIn, findQuote, isJpegPhoto, MAX_MESSAGE_LENGTH, REPLY_LIMIT } from "../../../lib/conversation";
-import type { Turn } from "../../../lib/conversation";
+import type { QuotedMessage, Turn } from "../../../lib/conversation";
 import { readSession, saveTurn } from "../../../lib/db";
 import { errorResponse, generateReply, modelError, publicSession, sessionId } from "../../../lib/server";
 
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
       || !/^[0-9a-f-]{36}$/.test(turnId)) {
     return errorResponse("Enter a message of up to 4,000 characters.", 400);
   }
-  if (initiated && (message || photo || body?.replyTo)) return errorResponse("Invalid check-in.", 400);
+  if (initiated && (message || photo || body?.replyTo || body?.nativeQuote !== undefined)) return errorResponse("Invalid check-in.", 400);
 
   if (session.turns.some((turn) => turn.id === turnId)) {
     return NextResponse.json({ session: publicSession(session) });
@@ -38,8 +38,18 @@ export async function POST(request: NextRequest) {
   if (initiated && (!canStartCheckIn(session) || body.afterTurns !== session.turns.length)) {
     return errorResponse("This conversation is no longer ready for a check-in.", 409);
   }
-  const quote = body?.replyTo ? findQuote(session.turns, body.replyTo) : undefined;
-  if (body?.replyTo && !quote) return errorResponse("That message couldn’t be found.", 400);
+  const nativeQuote = body?.nativeQuote;
+  let quote: QuotedMessage | undefined;
+  if (nativeQuote !== undefined) {
+    if (body?.replyTo || (nativeQuote?.author !== "user" && nativeQuote?.author !== "assistant")
+        || typeof nativeQuote.text !== "string" || !nativeQuote.text.trim() || nativeQuote.text.length > MAX_MESSAGE_LENGTH) {
+      return errorResponse("Invalid quoted iMessage.", 400);
+    }
+    quote = { author: nativeQuote.author, text: nativeQuote.text.trim() };
+  } else if (body?.replyTo) {
+    quote = findQuote(session.turns, body.replyTo);
+    if (!quote) return errorResponse("That message couldn’t be found.", 400);
+  }
 
   const sentAt = new Date().toISOString();
   let generated: Awaited<ReturnType<typeof generateReply>>;
