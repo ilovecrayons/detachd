@@ -103,13 +103,13 @@ export function findQuote(turns: Turn[], target: ReplyTarget): QuotedMessage | u
 
 export function instructionsForReply(number: number) {
   if (number === REPLY_LIMIT) {
-    return "Give a brief, respectful goodbye. Make clear this simulated conversation is ending. Do not ask a question or invite further contact.";
+    return "Give a brief, respectful goodbye. State clearly that this conversation ends here. Avoid questions, invitations to talk again, or wording that implies a temporary pause.";
   }
   if (number >= RESERVED_REPLY_START) {
-    return "Keep replies short and emotionally reserved. Set clear, respectful boundaries. Avoid follow-up questions or anything that encourages restarting the relationship.";
+    return "Keep replies short and emotionally reserved. A blunt boundary or a short expression of frustration can fit an ongoing argument. Avoid follow-up questions or anything that encourages restarting the relationship.";
   }
   if (number > WARM_REPLY_LIMIT) {
-    return "Respond in a matter-of-fact, less intimate way. Reduce reassurance, pet names, and follow-up questions as the conversation progresses.";
+    return "Normally respond in a matter-of-fact, less intimate way. Let the current exchange set the mood. Reduce reassurance, pet names, and follow-up questions as the conversation progresses.";
   }
-  return "Sound conversational and familiar using the style profile. Acknowledge feelings when appropriate. Avoid romantic promises or encouraging reliance on this chat.";
+  return "Sound conversational and familiar using the style profile. Let warmth, annoyance, or other feelings follow the exchange. Avoid romantic promises or encouraging reliance on this chat.";
 }

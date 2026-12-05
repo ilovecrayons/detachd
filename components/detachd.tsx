@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronRight, CircleHelp, Ellipsis, FileText, Image as PhotoIcon, Mic, Moon, Paperclip, Plus, Sun, Video, X } from "lucide-react";
+import { ArrowUp, AudioLines, Camera, ChevronLeft, ChevronRight, CircleHelp, Ellipsis, FileText, FileUp, Image as PhotoIcon, Mic, Moon, Paperclip, Plus, Sun, Video, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ChangeEvent, FormEvent } from "react";
@@ -10,6 +10,7 @@ import { completeDemoTurn, demoConversation } from "../lib/demo";
 import { burstPause, pauseBeforeNextBubble, readingPause, typingPause, waitForReply } from "../lib/reply-pacing";
 import { MAX_TRANSCRIPT_LENGTH, parseTranscript } from "../lib/transcript";
 import { ChatBubble, ChatInput, ChatMessageList } from "./chat-primitives";
+import { ConversationInbox } from "./conversation-inbox";
 import { useDictation } from "./use-dictation";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -277,6 +278,8 @@ function ConversationView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showConversations, setShowConversations] = useState(false);
+  const [inboxQuery, setInboxQuery] = useState("");
+  const [searchTarget, setSearchTarget] = useState<string>();
   const [callAddress, setCallAddress] = useState("");
   const callSheet = useRef<HTMLDialogElement>(null);
   const contactSheet = useRef<HTMLDialogElement>(null);
@@ -349,6 +352,7 @@ function ConversationView({
     const outgoing = { id: crypto.randomUUID(), message, photo, sentAt: new Date().toISOString(), replyTo };
     outbox.current.push(outgoing);
     setQueued((items) => [...items, outgoing]);
+    setSearchTarget(undefined);
     setDraft("");
     setPhoto("");
     setError("");
@@ -638,8 +642,13 @@ function ConversationView({
     }
   }
 
+  function messageAnchor(key: string) {
+    return { messageId: key, highlighted: searchTarget === key };
+  }
+
   function replyControls(key: string) {
     return {
+      ...messageAnchor(key),
       replyKey: closed || busy ? undefined : key,
       onReply: closed || busy ? undefined : () => selectReply(key),
       replyCount: linkedReplies.get(key)?.length,
@@ -844,15 +853,21 @@ function ConversationView({
           )}
         </dialog>
         {showConversations ? (
-          <section className="conversation-list" aria-label="Conversations">
-            <header className="conversation-list-header">
-              <h1>Messages</h1>
-              <details className="thread-options" ref={options} onKeyDown={(event) => {
-                if (event.key === "Escape" && options.current?.open) {
-                  options.current.open = false;
-                  options.current.querySelector("summary")?.focus();
-                }
-              }}>
+          <ConversationInbox session={session} initials={initials} query={inboxQuery} onQuery={setInboxQuery}
+            onOpen={(key) => {
+              setSearchTarget(key);
+              setShowConversations(false);
+            }} actions={<>
+              <details className="thread-options" ref={options}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && options.current?.open) {
+                    options.current.open = false;
+                    options.current.querySelector("summary")?.focus();
+                  }
+                }}>
                 <summary className="thread-control" aria-label="Thread options" title="Thread options">
                   <Ellipsis size={21} aria-hidden="true" />
                 </summary>
@@ -862,23 +877,20 @@ function ConversationView({
                     <Moon className="moon" size={16} aria-hidden="true" />
                     Switch appearance
                   </button>
-                  {onImport && !imported.length && (
-                    <button type="button" disabled={busy} onClick={() => runOption(onImport)}>
-                      {isDemo ? "Import transcript" : "Add previous messages"}
-                    </button>
-                  )}
                   {!closed && <button type="button" disabled={busy} onClick={() => runOption(() => manage("PATCH"))}>End thread</button>}
                   <button type="button" disabled={busy} onClick={() => runOption(() => manage("DELETE"))}>
                     {isDemo ? "Restart conversation" : "Delete conversation"}
                   </button>
                 </div>
               </details>
-            </header>
-            <button type="button" className="conversation-list-row" onClick={() => setShowConversations(false)}>
-              <span className="avatar" aria-hidden="true">{session.avatar ? <img src={session.avatar} alt="" /> : initials}</span>
-              <span>{session.name}</span>
-            </button>
-          </section>
+              {onImport && !imported.length && (
+                <button className="thread-control inbox-import" type="button" disabled={busy} onClick={() => runOption(onImport)}
+                  aria-label={isDemo ? "Import transcript" : "Add previous messages"}
+                  title={isDemo ? "Import transcript" : "Add previous messages"}>
+                  <FileUp size={19} aria-hidden="true" />
+                </button>
+              )}
+            </>} />
         ) : <>
         <header className="chat-header">
           <button type="button" className="thread-control thread-back" aria-label="Back to conversations"
@@ -904,6 +916,7 @@ function ConversationView({
 
         <ChatMessageList
           scrollKey={`${imported.length}:${count}:${pending?.bubbles.length ?? 0}:${Boolean(pending)}:${Boolean(pending?.typing)}:${queued.length}:${scrollRevision}`}
+          scrollTarget={searchTarget}
           onReply={selectReply}
         >
           {!imported.length && !count && !pending && !queued.length && !closed && (
@@ -916,7 +929,7 @@ function ConversationView({
             <section className="imported-history" aria-label="Imported messages">
               {imported.map((entry, index) => (
                 <ChatBubble key={index} variant={entry.author === "user" ? "sent" : "received"}
-                  tail={entry.author !== imported[index + 1]?.author}>
+                  tail={entry.author !== imported[index + 1]?.author} {...messageAnchor(`imported-${index}`)}>
                   <span className="sr-only">{entry.author === "user" ? "You" : session.name}: </span>{entry.text}
                 </ChatBubble>
               ))}

@@ -12,6 +12,8 @@ export function ChatBubble({
   time,
   tail = true,
   media,
+  messageId,
+  highlighted,
   replyKey,
   onReply,
   replyCount,
@@ -23,6 +25,8 @@ export function ChatBubble({
   time?: string;
   tail?: boolean;
   media?: boolean;
+  messageId?: string;
+  highlighted?: boolean;
   replyKey?: string;
   onReply?: () => void;
   replyCount?: number;
@@ -48,7 +52,8 @@ export function ChatBubble({
 
   return (
     <div className={`chat-row chat-row--${variant}${arriving ? " chat-row--arriving" : ""}`} data-reply-key={replyKey}
-      tabIndex={onReply ? 0 : undefined}
+      id={messageId ? `message-${messageId}` : undefined} data-search-match={highlighted || undefined}
+      tabIndex={onReply ? 0 : highlighted ? -1 : undefined}
       onKeyDown={onReply ? (event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -82,9 +87,10 @@ export function ChatInput(props: ComponentProps<"textarea">) {
   return <textarea autoComplete="off" name="message" className="chat-input" {...props} />;
 }
 
-export function ChatMessageList({ children, scrollKey, onReply }: {
+export function ChatMessageList({ children, scrollKey, scrollTarget, onReply }: {
   children: ReactNode;
   scrollKey: string;
+  scrollTarget?: string;
   onReply: (key: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -97,8 +103,18 @@ export function ChatMessageList({ children, scrollKey, onReply }: {
 
   useLayoutEffect(() => {
     const list = scrollRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [scrollKey]);
+    if (list && !scrollTarget) list.scrollTop = list.scrollHeight;
+  }, [scrollKey, scrollTarget]);
+
+  useLayoutEffect(() => {
+    if (!scrollTarget) return;
+    const list = scrollRef.current;
+    const message = document.getElementById(`message-${scrollTarget}`);
+    if (!list || !message || !list.contains(message)) return;
+    list.scrollTop += message.getBoundingClientRect().top - list.getBoundingClientRect().top
+      - (list.clientHeight - message.offsetHeight) / 2;
+    message.focus({ preventScroll: true });
+  }, [scrollTarget]);
 
   useEffect(() => () => clearTimeout(wheelTimeout.current), []);
 

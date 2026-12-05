@@ -34,9 +34,9 @@ Open http://localhost:3000. Swipe left and hold to reveal timestamps. Release to
 
 ## Connect OpenAI
 
-Set `OPENAI_API_KEY` in `.env` (see `.env.example`), restart the server, and tap Back to reach **Thread options → Import transcript**. Paste a speaker-labeled transcript or upload a `.txt` file, then choose the person whose texting style to use. The included `sample.txt` uses the supported `Sam: hey` format. The model defaults to `gpt-6-luna` and can be overridden with `OPENAI_MODEL`.
+Set `OPENAI_API_KEY` in `.env` (see `.env.example`), restart the server, and tap Back to open the inbox. Select the **Import transcript** button next to **Messages**. Paste a speaker-labeled transcript or upload a `.txt` file, then choose the person whose texting style to use. The included `sample.txt` uses the supported `Sam: hey` format. The model defaults to `gpt-6-luna` and can be overridden with `OPENAI_MODEL`.
 
-In an existing chat that has no imported history, tap Back and use **Thread options → Add previous messages** to attach the original transcript and keep the replies already in the chat.
+In an existing chat that has no imported history, tap Back and select **Add previous messages** next to **Messages** to attach the original transcript and keep the replies already in the chat.
 
 Representative messages from the selected speaker are sent to OpenAI for style extraction. The saved profile combines measured texting habits, including consecutive-message patterns, and style examples. Imported messages appear above new replies in their original order. Speaker labels determine the bubble side and are stripped from the text. Detachd saves the profile and conversation in `.data/detachd.sqlite`. A browser cookie identifies the conversation. Use **Delete conversation** to remove both. The tone becomes more matter-of-fact at turn 31 and more reserved at turn 71. Turn 100 closes the chat with a goodbye. A turn can include several outgoing texts and up to three generated bubbles. In the browser, attached photos are saved with live conversations and sent to OpenAI when needed for a reply.
 
