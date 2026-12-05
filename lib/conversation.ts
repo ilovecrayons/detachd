@@ -4,6 +4,11 @@ export const RESERVED_REPLY_START = 71;
 export const MAX_MESSAGE_LENGTH = 4_000;
 export const MAX_PHOTO_LENGTH = 360_000;
 
+export function isJpegPhoto(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_PHOTO_LENGTH
+    && /^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(value);
+}
+
 export type ReplyTarget = { turnId: string; bubble?: number | "photo"; sentIndex?: number };
 export type QuotedMessage = { text: string; author: "user" | "assistant"; target?: ReplyTarget };
 export type ImportedMessage = { author: "user" | "assistant"; text: string };

@@ -19,7 +19,7 @@ Send a fresh message from the iPhone. The relay combines quick consecutive texts
 
 The iPhone’s native UI supplies bubbles, timestamps, inline replies, and heart and thumbs-up [Tapbacks](https://support.apple.com/en-ie/guide/iphone/iph018d3c336/ios). Add `--tapbacks` to let the bot send hearts and thumbs-ups too. This requires **Accessibility** permission for the terminal. Keep the Mac’s Messages window in front and leave it alone during the demo. The relay checks that the target is still the newest message before using Messages’ Tapback shortcut. The shortcut itself can act on the most recent or selected message, so automated Tapbacks are best-effort. [imsg Tapback behavior](https://imsg.sh/send.html#standard-tapbacks)
 
-The relay handles new plain-text messages in the selected direct chat while it is running. It paces delivery between individual sends. Native typing indicators require a different transport.
+The relay handles new texts in the selected direct chat while it is running. Ask for a picture to receive a generated image as an iMessage attachment. The relay paces delivery between individual sends. Native typing indicators require a different transport.
 
 ## Run locally
 
@@ -37,6 +37,8 @@ Open http://localhost:3000. Swipe left and hold to reveal timestamps. Release to
 Set `OPENAI_API_KEY` in `.env` (see `.env.example`), restart the server, and tap Back to open the inbox. Select the **Import transcript** button next to **Messages**. Paste a speaker-labeled transcript or upload a `.txt` file, then choose the person whose texting style to use. The included `sample.txt` uses the supported `Sam: hey` format. The model defaults to `gpt-6-luna` and can be overridden with `OPENAI_MODEL`.
 
 In an existing chat that has no imported history, tap Back and select **Add previous messages** next to **Messages** to attach the original transcript and keep the replies already in the chat.
+
+Ask for a picture in a live chat, such as “send me a picture of the trail.” The bot uses the same API key to generate an image and attach it to the reply. The image model defaults to `gpt-image-2.6-flare` and can be overridden with `OPENAI_IMAGE_MODEL`.
 
 Representative messages from the selected speaker are sent to OpenAI for style extraction. The saved profile combines measured texting habits, including consecutive-message patterns, and style examples. Imported messages appear above new replies in their original order. Speaker labels determine the bubble side and are stripped from the text. Detachd saves the profile and conversation in `.data/detachd.sqlite`. A browser cookie identifies the conversation. Use **Delete conversation** to remove both. The tone becomes more matter-of-fact at turn 31 and more reserved at turn 71. Turn 100 closes the chat with a goodbye. A turn can include several outgoing texts and up to three generated bubbles. In the browser, attached photos are saved with live conversations and sent to OpenAI when needed for a reply.
 

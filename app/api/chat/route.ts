@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canStartCheckIn, findQuote, MAX_MESSAGE_LENGTH, MAX_PHOTO_LENGTH, REPLY_LIMIT } from "../../../lib/conversation";
+import { canStartCheckIn, findQuote, isJpegPhoto, MAX_MESSAGE_LENGTH, REPLY_LIMIT } from "../../../lib/conversation";
 import type { Turn } from "../../../lib/conversation";
 import { readSession, saveTurn } from "../../../lib/db";
 import { errorResponse, generateReply, modelError, publicSession, sessionId } from "../../../lib/server";
@@ -19,10 +19,7 @@ export async function POST(request: NextRequest) {
     : undefined;
   const message = messages?.join("\n") ?? (typeof body?.message === "string" ? body.message.trim() : "");
   const photo = body?.photo;
-  if (photo !== undefined && (
-    typeof photo !== "string" || photo.length > MAX_PHOTO_LENGTH
-    || !/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(photo)
-  )) {
+  if (photo !== undefined && !isJpegPhoto(photo)) {
     return errorResponse("Choose a smaller photo and try again.", 400);
   }
   const turnId = body?.id;
@@ -56,7 +53,8 @@ export async function POST(request: NextRequest) {
   }
 
   const turn: Turn = {
-    id: turnId, message, messages, photo, reply: generated.bubbles, replyDelivery: generated.delivery, replyReaction: generated.reaction,
+    id: turnId, message, messages, photo, reply: generated.bubbles, replyDelivery: generated.delivery,
+    replyPhoto: generated.replyPhoto, replyReaction: generated.reaction,
     ...(initiated ? { initiated: true } : { sentAt }), repliedAt: new Date().toISOString(), quote,
   };
   const closed = session.turns.length + 1 === REPLY_LIMIT;

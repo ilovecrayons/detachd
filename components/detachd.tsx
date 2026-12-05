@@ -271,7 +271,7 @@ function ConversationView({
   loadError: string;
 }) {
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ outgoing: Outgoing[]; bubbles: string[]; typing: boolean } | null>(null);
+  const [pending, setPending] = useState<{ outgoing: Outgoing[]; bubbles: string[]; typing: boolean; replyPhoto?: string } | null>(null);
   const [queued, setQueued] = useState<Outgoing[]>([]);
   const [lastArrival, setLastArrival] = useState<string>();
   const outbox = useRef<Outgoing[]>([]);
@@ -369,6 +369,10 @@ function ConversationView({
 
       const elapsed = Date.now() - new Date(outgoing[0].sentAt).getTime();
       await waitForReply(Math.max(400, readingPause(generated.message) - elapsed), signal);
+      if (generated.replyPhoto) {
+        setPending((current) => current && { ...current, replyPhoto: generated.replyPhoto });
+        await waitForReply(burstPause(), signal);
+      }
       setPending((current) => current && { ...current, typing: true });
       const bubbles = Array.isArray(generated.reply) ? generated.reply : [generated.reply];
       const burst = generated.replyDelivery === "burst";
@@ -665,6 +669,18 @@ function ConversationView({
     </>;
   }
 
+  function receivedImage(photo: string) {
+    const generated = photo.startsWith("data:image/jpeg;");
+    return (
+      <button type="button" className={`photo-message thread-photo${generated ? " generated-photo" : ""}`}
+        aria-label={generated ? "Open AI-generated image" : `Open photo from ${session.name}`}
+        onClick={() => viewPhoto(photo)}>
+        <img src={photo} alt={generated ? "AI-generated image" : "A green river flowing past forested cliffs"} />
+        {generated && <span className="generated-photo-label" aria-hidden="true">AI-generated</span>}
+      </button>
+    );
+  }
+
   function outgoingBubbles(items: Outgoing[], arriving = false) {
     return <div className="reply-burst">
       {items.map((item, index) => (
@@ -698,7 +714,10 @@ function ConversationView({
     <div className="chat-turn">
       {pending && outgoingBubbles(pending.outgoing)}
       {pending && !queued.length && <p className="delivery-receipt">Delivered</p>}
-      {pending?.bubbles.length ? <div className="reply-burst">
+      {pending && (pending.replyPhoto || pending.bubbles.length > 0) ? <div className="reply-burst">
+        {pending.replyPhoto && <ChatBubble variant="received" media tail={false} arriving>
+          {receivedImage(pending.replyPhoto)}
+        </ChatBubble>}
         {pending.bubbles.map((bubble, index) => (
           <ChatBubble key={index} variant="received" tail={false} arriving>
             <span className="sr-only">{session.name}: </span>{bubble}
@@ -835,6 +854,9 @@ function ConversationView({
                       {savedOutgoing(turn, false)}
                       {!pending && !queued.length && focusedReplies?.at(-1)?.id === turn.id && <p className="delivery-receipt">Delivered</p>}
                       <div className="reply-burst">
+                        {turn.replyPhoto && <ChatBubble variant="received" media tail={false}>
+                          {receivedImage(turn.replyPhoto)}
+                        </ChatBubble>}
                         {(Array.isArray(turn.reply) ? turn.reply : [turn.reply]).map((reply, index, replies) => (
                           <ChatBubble key={index} variant="received" tail={index === replies.length - 1}
                             arriving={turn.id === lastArrival && index === replies.length - 1}>
@@ -915,7 +937,7 @@ function ConversationView({
         </header>
 
         <ChatMessageList
-          scrollKey={`${imported.length}:${count}:${pending?.bubbles.length ?? 0}:${Boolean(pending)}:${Boolean(pending?.typing)}:${queued.length}:${scrollRevision}`}
+          scrollKey={`${imported.length}:${count}:${pending?.bubbles.length ?? 0}:${Boolean(pending?.replyPhoto)}:${Boolean(pending)}:${Boolean(pending?.typing)}:${queued.length}:${scrollRevision}`}
           scrollTarget={searchTarget}
           onReply={selectReply}
         >
@@ -966,14 +988,7 @@ function ConversationView({
                   {receivedPhoto && (
                     <ChatBubble variant="received" time={turn.repliedAt}  media tail={false}
                       {...replyControls(`${turn.id}:photo`)}>
-                      <button
-                        type="button"
-                        className="photo-message thread-photo"
-                        aria-label={`Open photo from ${session.name}`}
-                        onClick={() => viewPhoto(receivedPhoto)}
-                      >
-                        <img src={receivedPhoto} width={850} height={1133} alt="A green river flowing past forested cliffs" />
-                      </button>
+                      {receivedImage(receivedPhoto)}
                     </ChatBubble>
                   )}
                   {replies.map((reply, bubbleIndex) => (

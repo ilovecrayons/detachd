@@ -698,6 +698,19 @@ h1, h2, p { margin: 0; }
   object-fit: cover;
 }
 
+.generated-photo { position: relative; aspect-ratio: 1; }
+.generated-photo-label {
+  position: absolute;
+  bottom: .5rem;
+  right: .5rem;
+  padding: .15rem .45rem;
+  border-radius: .5rem;
+  background: #151515d9;
+  color: #fff;
+  font-size: .65rem;
+  line-height: 1.35;
+}
+
 .composer {
   padding: .625rem clamp(.875rem, 4vw, 1.25rem) max(.875rem, env(safe-area-inset-bottom));
   background: var(--thread);

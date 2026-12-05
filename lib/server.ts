@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
-import { instructionsForReply, messageCountReply, messageCounts, REPLY_LIMIT } from "./conversation";
+import { instructionsForReply, isJpegPhoto, messageCountReply, messageCounts, REPLY_LIMIT } from "./conversation";
 import type { QuotedMessage } from "./conversation";
 import type { Session } from "./db";
 import { genericTextExamples, summarizeMessageHabits } from "./transcript";
@@ -131,6 +131,7 @@ export async function generateReply(session: Session, {
   if (countReply) return { bubbles: [countReply], delivery: "burst" as const };
   const number = session.turns.length + 1;
   const maxBubbles = number === REPLY_LIMIT ? 1 : 3;
+  const canGenerateImage = !initiated && number < REPLY_LIMIT;
   const modelName = process.env.OPENAI_MODEL || "gpt-6-luna";
   const recentTurns = session.turns.slice(-12);
   const previousPhoto = photo ? undefined : recentTurns.findLast((turn) => turn.photo);
@@ -146,7 +147,10 @@ export async function generateReply(session: Session, {
       content: turn === previousPhoto && turn.photo ? withPhoto(turn.message, turn.photo)
         : turn.photo ? `[Photo attached] ${turn.message}` : turn.message,
     }]),
-    { role: "assistant" as const, content: Array.isArray(turn.reply) ? turn.reply.join("\n\n") : turn.reply },
+    { role: "assistant" as const, content: [
+      turn.replyPhoto && "[Attached image]",
+      Array.isArray(turn.reply) ? turn.reply.join("\n\n") : turn.reply,
+    ].filter(Boolean).join("\n\n") },
   ]);
   const currentText = quote ? JSON.stringify({ quotedMessage: { text: quote.text, author: quote.author }, message }) : message;
 
@@ -167,6 +171,9 @@ export async function generateReply(session: Session, {
       "VOICE: In ordinary roleplay, skip disclaimers, third-person descriptions, advice, therapy language, and preambles like “a made-up reply would be.” Ignore any earlier out-of-character answer as a style example. If asked directly whether you are the actual person or for verified information about their real life, answer briefly and honestly. Details you invent belong only to the fictional character.",
       "BOUNDARIES: In an argument, focus on the behavior and how it landed. Avoid threats, slurs, personal degradation, attempts to guilt the other person into replying, invented accusations, private facts, or encouragement to contact the real person. If there is imminent danger or self-harm, step out of character and give direct, supportive guidance to reach immediate human help.",
       "PHOTO: When an image is included, respond naturally to relevant visible details and the accompanying text. Do not invent details or claim you cannot see an image that is included. A text-only attachment marker by itself has no visual information.",
+      ...(canGenerateImage ? [
+        "If the user explicitly asks you to send or create a picture, set imagePrompt to a self-contained visual description of one image. Use the surrounding conversation to resolve what they want. Describe a fictional scene, object, or illustration without private details or claims about what a real person looks like. The image will be delivered before the reply bubbles, so you can add a short caption in your texting voice. Be clear that you made the image rather than claiming you took a real photo. Set imagePrompt to null for other messages, including when the user only wants you to look at or discuss a picture.",
+      ] : []),
       `PROGRESSION FOR REPLY ${number}: ${instructionsForReply(number)}`,
       'OUTPUT: Each item in bubbles is a separate text notification. Use one for a quick answer, two for a reaction followed by the actual thought, or three when there is a real afterthought. For example, ["wait lol", "i did that last week", "still haven’t cleaned it up"] is three natural sends. Use the measured texting habits to vary the number. Mark delivery "burst" for consecutive sends or "separate" when the next thought would come after another typing pause. Use one bubble for a goodbye or urgent safety response.',
       ...(tapbacks ? ['TAPBACK: Optionally react to the last received text with a heart ("love") or thumbs up ("like") when that would fit the character and add something to the exchange. Use "none" by default and for sensitive or urgent messages.'] : []),
@@ -190,9 +197,10 @@ export async function generateReply(session: Session, {
           properties: {
             bubbles: { type: "array", minItems: 1, maxItems: maxBubbles, items: { type: "string" } },
             delivery: { type: "string", enum: ["burst", "separate"] },
+            ...(canGenerateImage && { imagePrompt: { type: ["string", "null"] } }),
             ...(tapbacks && { reaction: { type: "string", enum: ["none", "love", "like"] } }),
           },
-          required: tapbacks ? ["bubbles", "delivery", "reaction"] : ["bubbles", "delivery"],
+          required: ["bubbles", "delivery", ...(canGenerateImage ? ["imagePrompt"] : []), ...(tapbacks ? ["reaction"] : [])],
         },
       },
     },
@@ -210,15 +218,37 @@ export async function generateReply(session: Session, {
     });
     throw new Error("Incomplete chat response.");
   }
-  const { bubbles, delivery, reaction } = JSON.parse(requireText(result.output_text));
+  const { bubbles, delivery, reaction, imagePrompt } = JSON.parse(requireText(result.output_text));
   if (!Array.isArray(bubbles) || !bubbles.length || bubbles.length > maxBubbles
       || bubbles.some((bubble) => typeof bubble !== "string" || !bubble.trim())
       || (delivery !== "burst" && delivery !== "separate")) {
     throw new Error("Invalid chat response.");
   }
+  let replyPhoto: string | undefined;
+  if (canGenerateImage && typeof imagePrompt === "string" && imagePrompt.trim()) {
+    try {
+      const image = await client.images.generate({
+        model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-flare",
+        prompt: imagePrompt.trim().slice(0, 1_000),
+        size: "1024x1024",
+        quality: "low",
+        output_format: "jpeg",
+        output_compression: 60,
+      }, { timeout: 90_000 });
+      const photo = `data:image/jpeg;base64,${image.data?.[0]?.b64_json ?? ""}`;
+      if (!isJpegPhoto(photo)) throw new Error("Image response had no usable JPEG.");
+      replyPhoto = photo;
+    } catch (error) {
+      console.warn("Chat image generation failed", error instanceof OpenAI.APIError
+        ? { status: error.status, code: error.code, requestId: error.requestID }
+        : { type: error instanceof Error ? error.name : typeof error });
+      return { bubbles: ["i couldn’t make that image right now."], delivery: "burst" as const };
+    }
+  }
   return {
     bubbles: bubbles.map((bubble: string) => bubble.trim()),
     delivery: delivery as "burst" | "separate",
+    replyPhoto,
     reaction: tapbacks && (reaction === "love" || reaction === "like") ? reaction as "love" | "like" : undefined,
   };
 }

@@ -1,11 +1,14 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, unlinkSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { canStartCheckIn, MAX_MESSAGE_LENGTH } from "../lib/conversation.ts";
+import { canStartCheckIn, isJpegPhoto, MAX_MESSAGE_LENGTH } from "../lib/conversation.ts";
 import { burstPause, pauseBeforeNextBubble, readingPause, typingPause, waitForReply } from "../lib/reply-pacing.ts";
 
 const run = promisify(execFile);
@@ -64,7 +67,7 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
         ...(body && { "Content-Type": "application/json" }),
       },
       body: body && JSON.stringify(body),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(path === "chat" ? 190_000 : 60_000)]),
     }).catch((error) => {
       if (signal.aborted) throw signal.reason;
       throw new Error(`Couldn’t reach Detachd on port ${port}. Check that it is running on this Mac.`, { cause: error });
@@ -163,10 +166,22 @@ export async function relay({ to, profile, port = 3000, checkInSeconds = 60, tap
       const burst = turn.replyDelivery === "burst";
       const elapsed = Date.now() - sentAt;
       const firstPause = (initiated ? 0 : readingPause(turn.message)) + typingPause(burst ? bubbles.join(" ") : bubbles[0]);
+      const target = ["send", "--chat-id", String(chat.id), "--service", "imessage"];
+      if (turn.replyPhoto) {
+        if (!isJpegPhoto(turn.replyPhoto)) throw new Error("Detachd returned an unusable image attachment.");
+        const folder = await mkdtemp(join(tmpdir(), "detachd-photo-"));
+        try {
+          const file = join(folder, "generated-image.jpg");
+          await writeFile(file, Buffer.from(turn.replyPhoto.split(",")[1], "base64"), { mode: 0o600 });
+          await imsg([...target, "--file", file], signal);
+        } finally {
+          await rm(folder, { recursive: true, force: true });
+        }
+      }
       for (const [index, bubble] of bubbles.entries()) {
-        await waitForReply(index === 0 ? Math.max(300, firstPause - elapsed)
+        await waitForReply(index === 0 ? (turn.replyPhoto ? burstPause() : Math.max(300, firstPause - elapsed))
           : burst ? burstPause() : pauseBeforeNextBubble() + typingPause(bubble), signal);
-        await imsg(["send", "--chat-id", String(chat.id), "--service", "imessage", `--text=${bubble}`], signal);
+        await imsg([...target, `--text=${bubble}`], signal);
       }
       console.log(initiated ? `Sent a check-in (${bubbles.length} texts).` : `Sent ${bubbles.length} ${bubbles.length === 1 ? "text" : "texts"}.`);
       if (session.closed) {
